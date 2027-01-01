@@ -1,0 +1,3 @@
+# Full administrator access for the admin account. The admin password is required.
+Defaults:admin !requiretty
+admin ALL=(ALL:ALL) ALL

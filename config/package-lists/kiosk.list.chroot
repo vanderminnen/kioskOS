@@ -1,0 +1,53 @@
+# Live system
+live-boot
+live-config
+live-config-systemd
+live-tools
+user-setup
+eject
+locales
+console-setup
+keyboard-configuration
+
+# Minimal X desktop: LightDM + Openbox + Google Chrome (installed by hook)
+xserver-xorg
+xserver-xorg-video-all
+xserver-xorg-input-all
+xinit
+x11-xserver-utils
+openbox
+unclutter
+lightdm
+lightdm-gtk-greeter
+
+# Networking (Ethernet works automatically; Wi-Fi is set up with nmtui)
+network-manager
+iw
+wpasupplicant
+rfkill
+ethtool
+
+# Sound for web audio and video
+pipewire
+pipewire-pulse
+wireplumber
+alsa-utils
+
+# Drivers and firmware for Intel iMac hardware (only the needed vendors)
+firmware-brcm80211
+firmware-misc-nonfree
+firmware-amd-graphics
+firmware-intel-graphics
+firmware-linux-free
+
+# Basic tools used at build time and on the setup terminal
+sudo
+curl
+ca-certificates
+fdisk
+e2fsprogs
+util-linux
+pciutils
+usbutils
+fonts-dejavu-core
+systemd-timesyncd

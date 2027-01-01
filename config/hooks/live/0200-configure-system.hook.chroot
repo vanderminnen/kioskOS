@@ -1,0 +1,50 @@
+#!/bin/sh
+# Apply basic system settings and enable the kiosk services.
+set -eu
+
+# Timezone and locale.
+ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+printf 'UTC\n' > /etc/timezone
+sed -i -e 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen >/dev/null
+printf 'LANG=en_US.UTF-8\n' > /etc/default/locale
+
+# Hostname.
+printf 'chrome-kiosk\n' > /etc/hostname
+cat > /etc/hosts <<'EOF'
+127.0.0.1	localhost
+127.0.1.1	chrome-kiosk
+
+# The following lines are desirable for IPv6 capable hosts
+::1	localhost ip6-localhost ip6-loopback
+ff02::1	ip6-allnodes
+ff02::2	ip6-allrouters
+EOF
+
+# Script and configuration permissions.
+chmod 0755 /usr/local/bin/kiosk-session \
+	/usr/local/sbin/kiosk-account-setup \
+	/usr/local/sbin/kiosk-persistence-setup \
+	/usr/local/sbin/kiosk-persist-save \
+	/usr/local/sbin/kiosk-dashboard \
+	/usr/local/sbin/kiosk-web \
+	/usr/local/sbin/kiosk-web-action \
+	/usr/local/sbin/kiosk-web-run
+chmod 0600 /etc/kiosk-admin.conf
+chmod 0440 /etc/sudoers.d/kiosk /etc/sudoers.d/admin
+visudo -cf /etc/sudoers.d/kiosk >/dev/null
+visudo -cf /etc/sudoers.d/admin >/dev/null
+
+# Boot into the graphical kiosk session.
+systemctl enable NetworkManager.service
+systemctl enable lightdm.service
+systemctl enable systemd-timesyncd.service
+systemctl enable kiosk-account.service
+systemctl enable kiosk-persistence.service
+systemctl enable kiosk-persist-save.service
+systemctl enable kiosk-web.service
+systemctl set-default graphical.target
+
+# Keep the image small.
+apt-get clean
+rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Install the official Google Chrome .deb and its dependencies.
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+
+DEB=/tmp/google-chrome-stable_current_amd64.deb
+URL=https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+
+apt-get update
+curl -fsSL --retry 5 --retry-delay 5 -o "$DEB" "$URL"
+apt-get install -y --no-install-recommends "$DEB"
+google-chrome-stable --version > /etc/kiosk-chrome-version 2>/dev/null || true
+rm -f "$DEB"
+apt-get clean
+rm -rf /var/lib/apt/lists/*
