@@ -46,7 +46,7 @@ set_start_url() {
 		*) url="https://$url" ;;
 	esac
 	case "$url" in
-		*'"'*|*"'"*|*' '*|*'\t'*)
+		*'"'*|*"'"*|*' '*|*'	'*)
 			printf 'That address is not valid. Do not use spaces or quotes.\n'
 			return 0
 			;;
@@ -79,8 +79,8 @@ change_admin_password() {
 		return 0
 	fi
 	case "$p1" in
-		*'"'*|*'\\'*|*'$'*|*'`'*)
-			printf 'Do not use the characters " \\ $ or ` in the password.\n'
+		*'"'*|*'\'*|*'$'*|*'`'*)
+			printf 'Do not use the characters " \ $ or ` in the password.\n'
 			return 0
 			;;
 	esac
