@@ -1,0 +1,12 @@
+[Unit]
+Description=Configure the kiosk account
+After=live-config.service local-fs.target
+Before=lightdm.service display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kiosk-account-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

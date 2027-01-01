@@ -1,0 +1,37 @@
+#!/bin/sh
+# Set the kiosk password, create the administrator account, and keep kiosk sudo access limited.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Groups needed for sound, graphics, USB devices and network setup.
+getent group render >/dev/null 2>&1 || groupadd -r render
+
+if id kiosk >/dev/null 2>&1; then
+	# Setup terminal login for Wi-Fi: kiosk / kiosk
+	printf 'kiosk:kiosk\n' | chpasswd
+	usermod -a -G audio,video,render,netdev,plugdev kiosk >/dev/null 2>&1 || true
+
+	# Remove broad admin rights. /etc/sudoers.d/kiosk allows only setup commands.
+	rm -f /etc/sudoers.d/live /home/kiosk/.su-to-rootrc
+	for group in sudo adm staff; do
+		if id -nG kiosk | tr ' ' '\n' | grep -qx "$group"; then
+			gpasswd -d kiosk "$group" >/dev/null 2>&1 || true
+		fi
+	done
+fi
+
+# Full administrator account for repairs. Create it only once; an existing
+# admin keeps its password, including one changed with "passwd".
+ADMIN_PASSWORD=
+if [ -r /etc/kiosk-admin.conf ]; then
+	. /etc/kiosk-admin.conf
+fi
+if ! id admin >/dev/null 2>&1 && [ -n "${ADMIN_PASSWORD:-}" ]; then
+	useradd -m -s /bin/bash -c "Administrator" admin >/dev/null 2>&1 || true
+	printf 'admin:%s\n' "$ADMIN_PASSWORD" | chpasswd
+fi
+if id admin >/dev/null 2>&1; then
+	usermod -a -G sudo,adm,audio,video,render,netdev,plugdev admin >/dev/null 2>&1 || true
+fi
+
+exit 0

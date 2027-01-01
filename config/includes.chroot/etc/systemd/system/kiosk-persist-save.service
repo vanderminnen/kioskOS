@@ -1,0 +1,16 @@
+[Unit]
+Description=Save first-boot changes to the persistence partition
+DefaultDependencies=no
+After=local-fs.target kiosk-persistence.service
+Before=shutdown.target umount.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/local/sbin/kiosk-persist-save
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

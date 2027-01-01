@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Chrome Kiosk
+Comment=Google Chrome in kiosk mode
+Exec=/usr/local/bin/kiosk-session
+Type=Application
+DesktopNames=Kiosk

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run one web dashboard job and record its exit status for the status page.
+/usr/local/sbin/kiosk-web-action "$@"
+rc=$?
+mkdir -p /run/kiosk-web
+printf '%s\n' "$rc" > /run/kiosk-web/job.exit
+exit "$rc"

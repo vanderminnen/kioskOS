@@ -1,0 +1,15 @@
+[Unit]
+Description=Chrome Kiosk local web dashboard (127.0.0.1:8080)
+After=network.target kiosk-account.service kiosk-persistence.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/kiosk-web
+Restart=on-failure
+RestartSec=2
+RuntimeDirectory=kiosk-web
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

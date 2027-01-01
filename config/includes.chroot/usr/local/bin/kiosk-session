@@ -1,0 +1,38 @@
+#!/bin/sh
+# Start Openbox and keep Google Chrome running in kiosk mode.
+set -u
+
+. /etc/kiosk.conf
+START_URL="${START_URL:-https://www.google.com/}"
+PROFILE_DIR="${HOME:-/home/kiosk}/.config/google-chrome-kiosk"
+
+# Keep the screen on. This is a kiosk, not a desktop.
+xset s off 2>/dev/null || true
+xset s noblank 2>/dev/null || true
+xset -dpms 2>/dev/null || true
+xsetroot -solid '#101418' 2>/dev/null || true
+
+if command -v unclutter >/dev/null 2>&1; then
+	unclutter -idle 3 -root >/dev/null 2>&1 &
+fi
+
+# Openbox handles dialogs and window focus. Chrome covers the whole screen.
+openbox >/dev/null 2>&1 &
+
+while :; do
+	google-chrome-stable \
+		--kiosk \
+		--user-data-dir="$PROFILE_DIR" \
+		--no-first-run \
+		--no-default-browser-check \
+		--disable-session-crashed-bubble \
+		--hide-crash-restore-bubble \
+		--disable-infobars \
+		--disable-translate \
+		--disable-features=Translate,MediaRouter \
+		--password-store=basic \
+		--disable-dev-shm-usage \
+		"$START_URL"
+	# Chrome was closed or crashed. Start it again after a short pause.
+	sleep 2
+done
