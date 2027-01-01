@@ -1,0 +1,25 @@
+#!/bin/sh
+# Copy changes made during the first boot into the persistence partition.
+# On the first boot live-boot keeps changes in a temporary overlay in memory
+# (/run/live/overlay/rw). Later boots use the persistence partition directly,
+# so copy those changes to the partition before the computer stops.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PERSIST=/run/kiosk-persist
+
+[ -d "$PERSIST/rw" ] || exit 0
+[ -d /run/live/overlay/rw ] || exit 0
+grep -q 'upperdir=/run/live/overlay/rw' /proc/mounts 2>/dev/null || exit 0
+mountpoint -q "$PERSIST" || exit 0
+
+# Merge the temporary overlay into the saved area. Files that already live on
+# the partition (for example /home) were written there directly.
+if cp -a /run/live/overlay/rw/. "$PERSIST/rw/" 2>/dev/null; then
+	printf 'saved first-boot changes %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		> "$PERSIST/rw/var/lib/kiosk-persist-save.log" 2>/dev/null || true
+else
+	printf 'could not save first-boot changes %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		> "$PERSIST/rw/var/lib/kiosk-persist-save.log" 2>/dev/null || true
+fi
+sync
+exit 0

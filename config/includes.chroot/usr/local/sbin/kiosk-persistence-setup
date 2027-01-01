@@ -1,0 +1,175 @@
+#!/bin/sh
+# First boot: create a "persistence" partition in the free space of the USB stick.
+# live-boot uses it as a root overlay after the next boot. On this first boot
+# /home and NetworkManager connections are mounted from it directly.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PERSIST=/run/kiosk-persist
+
+log() {
+	printf 'kiosk-persistence: %s\n' "$*" > /dev/console 2>/dev/null || true
+}
+
+# A persistence volume is already in use. Nothing to do.
+# live-boot mounts it at /run/live/persistence/<device>/.
+if ls /run/live/persistence/*/persistence.conf /lib/live/mount/persistence/*/persistence.conf >/dev/null 2>&1; then
+	exit 0
+fi
+for mnt in /run/live/persistence /lib/live/mount/persistence; do
+	if [ -d "$mnt" ] && mountpoint -q "$mnt"; then
+		exit 0
+	fi
+done
+
+# Optional override, mainly for testing or unusual USB bridges:
+# add kiosk.persistence_disk=/dev/sdX to the kernel command line.
+FORCE_DISK=
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in
+		kiosk.persistence_disk=*) FORCE_DISK="${arg#kiosk.persistence_disk=}" ;;
+	esac
+done
+
+MEDIUM=
+for mnt in /run/live/medium /lib/live/mount/medium; do
+	if mountpoint -q "$mnt"; then
+		MEDIUM=$(findmnt -n -o SOURCE --target "$mnt" 2>/dev/null | head -n1)
+		[ -n "$MEDIUM" ] && break
+	fi
+done
+
+if [ -n "$FORCE_DISK" ]; then
+	DISK="$FORCE_DISK"
+elif [ -z "$MEDIUM" ]; then
+	log "cannot find the live medium; skipping"
+	exit 0
+else
+	case "$MEDIUM" in
+		/dev/sr*|/dev/loop*|/dev/ram*|/dev/zram*)
+			log "live medium is not a USB disk; skipping"
+			exit 0
+			;;
+	esac
+	SRC=$(readlink -f "$MEDIUM")
+	DISK_NAME=$(lsblk -ndo PKNAME "$SRC" 2>/dev/null | head -n1)
+	if [ -z "$DISK_NAME" ]; then
+		if [ "$(lsblk -ndo TYPE "$SRC" 2>/dev/null | head -n1)" = "disk" ]; then
+			DISK_NAME=$(basename "$SRC")
+		else
+			log "cannot find the disk for $SRC; skipping"
+			exit 0
+		fi
+	fi
+	DISK="/dev/$DISK_NAME"
+	TRAN=$(lsblk -ndo TRAN "$DISK" 2>/dev/null | head -n1)
+	if [ "$TRAN" != "usb" ]; then
+		log "$DISK is not a USB disk (transport '${TRAN:-unknown}'); skipping"
+		exit 0
+	fi
+fi
+
+if [ ! -b "$DISK" ]; then
+	log "disk $DISK not found; skipping"
+	exit 0
+fi
+
+# Reuse a partition named "persistence" if an earlier attempt stopped halfway.
+PART=$(lsblk -nrpo NAME,PARTLABEL "$DISK" 2>/dev/null | awk '$2 == "persistence" { print $1; exit }')
+
+if [ -z "$PART" ]; then
+	# Read the existing partition layout. Never write a new partition if no
+	# partition covers the ISO: formatting that area could destroy the live image.
+	# START is in 512-byte sectors, SIZE is in bytes. Only count partitions:
+	# the disk row itself would cover the whole disk and hide the free space.
+	LAYOUT=$(lsblk -b -nr -o START,SIZE,TYPE "$DISK" 2>/dev/null | awk '
+		$3 == "part" && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+			end = ($1 * 512) + $2; count++; if (end > max) max = end
+		}
+		END { print count + 0, max + 0 }
+	')
+	NPARTS=$(printf '%s\n' "$LAYOUT" | awk '{ print $1 }')
+	LAST_END=$(printf '%s\n' "$LAYOUT" | awk '{ print $2 }')
+	DISK_SIZE=$(lsblk -bdn -o SIZE "$DISK" 2>/dev/null | head -n1)
+	FREE=$(( ${DISK_SIZE:-0} - ${LAST_END:-0} ))
+
+	if [ "${NPARTS:-0}" -lt 1 ]; then
+		log "no existing partition found on $DISK; skipping"
+		exit 0
+	fi
+	if [ "$FREE" -lt 1073741824 ]; then
+		log "only $FREE bytes free on $DISK; need at least 1 GiB; skipping"
+		exit 0
+	fi
+
+	PTTYPE=$(lsblk -ndo PTTYPE "$DISK" 2>/dev/null | head -n1)
+	if [ "$PTTYPE" = "gpt" ]; then
+		printf ',+,L\n' | sfdisk --append --no-reread "$DISK" >/dev/null 2>&1 || true
+	else
+		printf ',+,83\n' | sfdisk --append --no-reread "$DISK" >/dev/null 2>&1 || true
+	fi
+	# The live partition is mounted, so the kernel cannot reread the whole
+	# table. partx adds only the new partition. Wait for its device node.
+	PART=
+	i=0
+	while [ "$i" -lt 30 ]; do
+		partx -u "$DISK" >/dev/null 2>&1 || true
+		udevadm settle --timeout=5 >/dev/null 2>&1 || true
+		PART=$(lsblk -bnrpo NAME,SIZE,TYPE "$DISK" 2>/dev/null | awk -v med="$(readlink -f "$MEDIUM" 2>/dev/null)" '
+			$3 == "part" && $1 != med && ($2 + 0) >= 1073741824 { print $1 }
+		' | tail -n1)
+		[ -n "$PART" ] && [ -b "$PART" ] && break
+		sleep 1
+		i=$((i + 1))
+	done
+	if [ -z "$PART" ] || [ ! -b "$PART" ]; then
+		log "could not add a new partition on $DISK"
+		exit 0
+	fi
+	# Name the partition so a later boot can find it again.
+	if [ "$PTTYPE" = "gpt" ]; then
+		PNUM=$(cat "/sys/class/block/$(basename "$PART")/partition" 2>/dev/null)
+		if [ -n "$PNUM" ]; then
+			sfdisk --part-label "$DISK" "$PNUM" persistence >/dev/null 2>&1 || true
+		fi
+	fi
+fi
+
+if [ -z "$PART" ] || [ "$PART" = "$DISK" ] || [ ! -b "$PART" ]; then
+	log "could not create a persistence partition on $DISK"
+	exit 0
+fi
+
+if ! mkfs.ext4 -q -F -L persistence -m 0 "$PART"; then
+	log "could not format $PART"
+	exit 0
+fi
+
+mkdir -p "$PERSIST"
+if ! mount -t ext4 "$PART" "$PERSIST"; then
+	log "could not mount $PART"
+	exit 0
+fi
+
+# live-boot overlays "/" on later boots with the "rw" directory on this
+# partition, so all saved files must live under rw/ to match the live layout.
+RW="$PERSIST/rw"
+mkdir -p "$RW/home" "$RW/var/lib" "$RW/etc/NetworkManager/system-connections"
+cp -a /home/. "$RW/home/" 2>/dev/null || true
+chmod 700 "$RW/etc/NetworkManager/system-connections"
+printf '# Chrome Kiosk persistence volume\n/ union\n' > "$PERSIST/persistence.conf"
+chmod 600 "$PERSIST/persistence.conf"
+printf 'Persistence volume created on %s (%s).\n' \
+	"$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PART" > "$RW/var/lib/kiosk-persistence.log"
+sync
+
+# Use the new space for the rest of this first boot.
+if ! mount --bind "$RW/home" /home; then
+	log "could not mount persistent /home; continuing without it"
+	umount "$PERSIST" 2>/dev/null || true
+	exit 0
+fi
+mount --bind "$RW/etc/NetworkManager/system-connections" \
+	/etc/NetworkManager/system-connections 2>/dev/null || true
+
+log "created $PART on $DISK; logins and settings will now be saved"
+exit 0
