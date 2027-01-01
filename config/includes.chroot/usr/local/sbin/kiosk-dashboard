@@ -1,0 +1,303 @@
+#!/bin/sh
+# Chrome Kiosk dashboard. Run as admin:  sudo kiosk-dashboard
+# Set the startup website, save changes, change the admin password,
+# build a new ISO with the current settings, and write an ISO to a USB stick.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+CONF=/etc/kiosk.conf
+ADMIN_CONF=/etc/kiosk-admin.conf
+SAVE=/usr/local/sbin/kiosk-persist-save
+DEFAULT_URL="https://www.google.com/"
+WORK=/home/kiosk/.kiosk-iso-build
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "Run this as admin: sudo kiosk-dashboard"
+	exit 1
+fi
+
+pause() {
+	printf '\nPress Return to go back to the menu. '
+	read -r _ || true
+}
+
+start_url() {
+	START_URL=""
+	[ -r "$CONF" ] && . "$CONF"
+	printf '%s' "${START_URL:-$DEFAULT_URL}"
+}
+
+save_changes() {
+	# On the first start, changes live in a temporary overlay in memory.
+	# Copy them to the USB storage partition now.
+	if grep -q 'upperdir=/run/live/overlay/rw' /proc/mounts 2>/dev/null; then
+		[ -x "$SAVE" ] && "$SAVE"
+	fi
+	sync
+	printf 'All changes are saved on the USB stick.\n'
+}
+
+set_start_url() {
+	printf '\nCurrent startup website: %s\n' "$(start_url)"
+	printf 'New website address (leave empty to cancel): '
+	read -r url || url=
+	[ -z "$url" ] && return 0
+	case "$url" in
+		http://*|https://*) ;;
+		*) url="https://$url" ;;
+	esac
+	case "$url" in
+		*'"'*|*"'"*|*' '*|*'\t'*)
+			printf 'That address is not valid. Do not use spaces or quotes.\n'
+			return 0
+			;;
+	esac
+	cat > "$CONF" <<EOF
+# Chrome Kiosk settings.
+# Change START_URL to the page Chrome opens at startup.
+START_URL="$url"
+EOF
+	save_changes
+	printf 'Startup website is now: %s\n' "$url"
+	printf 'Restart Chrome now to open it? [y/N] '
+	read -r ans || ans=
+	case "$ans" in
+		y|Y|yes|YES)
+			systemctl restart lightdm
+			sleep 1
+			printf 'Chrome is restarting. Press Ctrl+Alt+F7 to see it.\n'
+			;;
+	esac
+}
+
+change_admin_password() {
+	printf '\nType the new admin password (it is not shown): '
+	read -r p1 || p1=
+	printf 'Type it again: '
+	read -r p2 || p2=
+	if [ -z "$p1" ] || [ "$p1" != "$p2" ]; then
+		printf 'The passwords are empty or do not match. Nothing changed.\n'
+		return 0
+	fi
+	case "$p1" in
+		*'"'*|*'\\'*|*'$'*|*'`'*)
+			printf 'Do not use the characters " \\ $ or ` in the password.\n'
+			return 0
+			;;
+	esac
+	if printf 'admin:%s\n' "$p1" | chpasswd; then
+		printf '# Default password for the "admin" account.\nADMIN_PASSWORD="%s"\n' "$p1" > "$ADMIN_CONF"
+		chmod 600 "$ADMIN_CONF"
+		save_changes
+		printf 'The admin password is changed.\n'
+	else
+		printf 'Could not change the admin password.\n'
+	fi
+}
+
+show_status() {
+	printf '\nStartup website: %s\n' "$(start_url)"
+	printf 'Hostname:        %s\n' "$(hostname)"
+	if [ -r /etc/kiosk-admin.conf ]; then
+		. /etc/kiosk-admin.conf
+		printf 'Admin user:      admin\n'
+	fi
+	printf '\nUSB storage:\n'
+	lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS 2>/dev/null | grep -E 'NAME|sda' || true
+	printf '\nFree space on /home:\n'
+	df -h /home 2>/dev/null | tail -n 1 || true
+}
+
+live_medium() {
+	for m in /run/live/medium /lib/live/mount/medium; do
+		if mountpoint -q "$m"; then
+			printf '%s' "$m"
+			return 0
+		fi
+	done
+	return 1
+}
+
+live_disk() {
+	med="$1"
+	src=$(findmnt -n -o SOURCE --target "$med" 2>/dev/null | head -n1)
+	[ -n "$src" ] || return 1
+	src=$(readlink -f "$src")
+	pk=$(lsblk -ndo PKNAME "$src" 2>/dev/null | head -n1)
+	if [ -n "$pk" ]; then
+		printf '/dev/%s' "$pk"
+	elif [ "$(lsblk -ndo TYPE "$src" 2>/dev/null | head -n1)" = "disk" ]; then
+		printf '%s' "$src"
+	else
+		return 1
+	fi
+}
+
+build_iso() {
+	MEDIUM=$(live_medium) || { printf 'Cannot find the live USB medium.\n'; return 0; }
+	BASE="$MEDIUM/live/filesystem.squashfs"
+	[ -r "$BASE" ] || { printf 'Cannot read the original image on the USB stick.\n'; return 0; }
+	VML=$(basename "$(ls "$MEDIUM"/live/vmlinuz-* 2>/dev/null | head -n1)")
+	INIT=$(basename "$(ls "$MEDIUM"/live/initrd.img-* 2>/dev/null | head -n1)")
+	if [ -z "$VML" ] || [ -z "$INIT" ]; then
+		printf 'Cannot find the kernel on the USB stick.\n'
+		return 0
+	fi
+
+	printf '\nA new ISO will be built with the current startup website and admin password.\n'
+	printf 'It takes 10 to 15 minutes and needs about 4 GB free on the USB stick.\n'
+	printf 'Use a USB stick of 8 GB or more.\n\n'
+	printf 'Folder for the new ISO (for example /mnt/share or /media/usb): '
+	read -r outdir || outdir=
+	[ -z "$outdir" ] && return 0
+	if [ ! -d "$outdir" ]; then
+		printf 'Folder not found: %s\n' "$outdir"
+		printf 'Mount the network drive or USB stick first.\n'
+		return 0
+	fi
+	if ! : > "$outdir/.kiosk-write-test" 2>/dev/null; then
+		printf 'Cannot write to %s\n' "$outdir"
+		return 0
+	fi
+	rm -f "$outdir/.kiosk-write-test"
+	OUT="$outdir/chromekiosk-amd64.iso"
+	if [ -e "$OUT" ]; then
+		printf '%s already exists. Overwrite it? [y/N] ' "$OUT"
+		read -r ans || ans=
+		case "$ans" in y|Y|yes|YES) ;; *) return 0 ;; esac
+	fi
+
+	avail=$(df -Pk /home 2>/dev/null | awk 'NR==2 { print $4 }')
+	if [ -z "$avail" ] || [ "$avail" -lt 4000000 ]; then
+		printf 'Not enough free space on the USB stick (need about 4 GB).\n'
+		return 0
+	fi
+
+	rm -rf "$WORK"
+	mkdir -p "$WORK" || { printf 'Cannot make a work folder on the USB stick.\n'; return 0; }
+	LOG="$WORK/build.log"
+	printf 'Step 1 of 4: unpacking the original image...\n'
+	if ! unsquashfs -d "$WORK/root" "$BASE" >"$LOG" 2>&1; then
+		printf 'Could not unpack the original image. See %s\n' "$LOG"
+		return 0
+	fi
+	cp -f "$CONF" "$WORK/root/etc/kiosk.conf"
+	cp -f "$ADMIN_CONF" "$WORK/root/etc/kiosk-admin.conf" 2>/dev/null || true
+	chmod 600 "$WORK/root/etc/kiosk-admin.conf" 2>/dev/null || true
+
+	printf 'Step 2 of 4: packing the new image (this is the slow part)...\n'
+	if ! mksquashfs "$WORK/root" "$WORK/new.squashfs" -comp xz -no-progress -processors 2 >>"$LOG" 2>&1; then
+		printf 'Could not pack the new image. See %s\n' "$LOG"
+		rm -rf "$WORK"
+		return 0
+	fi
+	rm -rf "$WORK/root"
+
+	printf 'Step 3 of 4: building the ISO...\n'
+	mkdir -p "$WORK/iso/live" "$WORK/iso/boot/grub"
+	cp "$MEDIUM/live/$VML" "$WORK/iso/live/"
+	cp "$MEDIUM/live/$INIT" "$WORK/iso/live/"
+	ln "$WORK/new.squashfs" "$WORK/iso/live/filesystem.squashfs"
+	cat > "$WORK/iso/boot/grub/grub.cfg" <<EOF
+set timeout=3
+set default=0
+insmod part_gpt
+insmod part_msdos
+insmod fat
+insmod iso9660
+insmod all_video
+menuentry "Chrome Kiosk" {
+    search --file --set=root /live/$VML
+    linux /live/$VML boot=live components quiet persistence locales=en_US.UTF-8 keyboard-layouts=us timezone=UTC live-config.hostname=chrome-kiosk live-config.username=kiosk live-config.user-fullname=Kiosk live-config.noroot
+    initrd /live/$INIT
+}
+EOF
+	if ! grub-mkrescue -o "$OUT" "$WORK/iso" -- -volid CHROMEKIOSK -application_id "Chrome Kiosk" -publisher "Chrome Kiosk" >>"$LOG" 2>&1; then
+		printf 'Could not build the ISO. See %s\n' "$LOG"
+		rm -rf "$WORK"
+		return 0
+	fi
+	rm -rf "$WORK"
+	printf 'Step 4 of 4: done.\n'
+	if [ -s "$OUT" ]; then
+		printf 'New ISO saved: %s\n' "$OUT"
+		ls -lh "$OUT" 2>/dev/null || true
+		printf 'You can copy it to a network drive, or write it to a USB stick.\n'
+	else
+		printf 'The ISO was not created. See %s\n' "$LOG"
+	fi
+}
+
+write_usb() {
+	MEDIUM=$(live_medium)
+	LIVE=$(live_disk "$MEDIUM" 2>/dev/null) || LIVE=
+	printf '\nThis erases one whole USB stick and writes an ISO to it.\n'
+	printf 'Type the full path of the ISO file (leave empty to cancel): '
+	read -r iso || iso=
+	[ -z "$iso" ] && return 0
+	if [ ! -f "$iso" ]; then
+		printf 'File not found: %s\n' "$iso"
+		return 0
+	fi
+	printf '\nUSB disks on this computer:\n'
+	lsblk -dnpo NAME,SIZE,MODEL,TRAN 2>/dev/null | awk '$4 == "usb" { print }' || true
+	printf '\nThe live system runs from %s. Do not write to that disk.\n' "${LIVE:-the live USB}"
+	printf 'Type the disk to erase (for example /dev/sdb): '
+	read -r dev || dev=
+	[ -z "$dev" ] && return 0
+	case "$dev" in
+		/dev/sd[a-z]|/dev/sd[a-z][a-z]|/dev/nvme[0-9]n[0-9]|/dev/mmcblk[0-9]) ;;
+		*) printf 'That is not a disk name I can use.\n'; return 0 ;;
+	esac
+	if [ ! -b "$dev" ]; then
+		printf '%s is not a disk.\n' "$dev"
+		return 0
+	fi
+	if [ -n "$LIVE" ] && [ "$(readlink -f "$dev")" = "$(readlink -f "$LIVE")" ]; then
+		printf 'That is the disk this system is running from. Choose another USB stick.\n'
+		return 0
+	fi
+	if [ "$(lsblk -ndo TRAN "$dev" 2>/dev/null | head -n1)" != "usb" ]; then
+		printf '%s is not a USB disk.\n' "$dev"
+		return 0
+	fi
+	printf '\nALL DATA on %s will be ERASED. Type ERASE to continue: ' "$dev"
+	read -r ans || ans=
+	[ "$ans" = "ERASE" ] || { printf 'Cancelled.\n'; return 0; }
+	printf 'Writing the ISO to %s...\n' "$dev"
+	if dd if="$iso" of="$dev" bs=4M conv=fsync status=none; then
+		sync
+		printf 'Done. You can now boot the iMac from that USB stick.\n'
+	else
+		printf 'Writing failed.\n'
+	fi
+}
+
+while :; do
+	clear 2>/dev/null || true
+	printf '=====================================================\n'
+	printf '          Chrome Kiosk administrator dashboard\n'
+	printf '=====================================================\n'
+	printf ' Startup website: %s\n' "$(start_url)"
+	printf '%s\n' '-----------------------------------------------------'
+	printf ' 1) Set the startup website\n'
+	printf ' 2) Save all changes now\n'
+	printf ' 3) Change the admin password\n'
+	printf ' 4) Create a new ISO with these settings\n'
+	printf ' 5) Write an ISO file to a USB stick\n'
+	printf ' 6) Show status and storage\n'
+	printf ' q) Quit\n'
+	printf '%s\n' '-----------------------------------------------------'
+	printf ' Choose a number: '
+	read -r choice || choice=
+	case "$choice" in
+		1) set_start_url; pause ;;
+		2) save_changes; pause ;;
+		3) change_admin_password; pause ;;
+		4) build_iso; pause ;;
+		5) write_usb; pause ;;
+		6) show_status; pause ;;
+		q|Q) exit 0 ;;
+		'') ;;
+		*) ;;
+	esac
+done
