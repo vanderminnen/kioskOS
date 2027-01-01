@@ -26,6 +26,9 @@ fi
 rm -rf "$BUILD/live-build"
 mkdir -p "$BUILD/live-build" "$OUT"
 cp -a "$ROOT/auto" "$ROOT/config" "$BUILD/live-build/"
+# Stage the web dashboard source for the build hook to compile.
+mkdir -p "$BUILD/live-build/config/includes.chroot/usr/local/src"
+cp -f "$ROOT/web/kiosk-web.c" "$BUILD/live-build/config/includes.chroot/usr/local/src/kiosk-web.c"
 
 cd "$BUILD/live-build"
 echo "Building the live image. This downloads Debian packages and Google Chrome."

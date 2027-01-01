@@ -10,7 +10,7 @@ The ISO boots on 64-bit Intel Macs (UEFI) and on standard BIOS PCs.
 - `dist/chromekiosk-amd64.iso` — the image to flash to a USB stick. Build it with `build.sh`; it is not stored in this git repository because it is larger than 1 GB.
 - `dist/SHA256SUMS` — SHA-256 checksum of the last built ISO.
 - `auto/`, `config/`, `build.sh` — source files to rebuild the image.
-- `web/kiosk-web.c` — source of the local web dashboard (binary in `config/includes.chroot/usr/local/sbin/kiosk-web`).
+- `web/kiosk-web.c` — source of the local web dashboard. The build compiles it with `gcc` inside the image.
 
 ## 1. Flash the ISO to a USB stick
 
@@ -204,7 +204,7 @@ The build runs on Debian 13 (trixie) as root. It downloads Debian packages and t
 sudo ./build.sh
 ```
 
-The result is written to `dist/chromekiosk-amd64.iso` and `dist/SHA256SUMS`.
+The build compiles `web/kiosk-web.c` inside the image. The result is written to `dist/chromekiosk-amd64.iso` and `dist/SHA256SUMS`.
 
 The build needs network access. It uses `live-build` and the Trixie archives `main`, `contrib`, `non-free` and `non-free-firmware`.
 

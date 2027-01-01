@@ -21,6 +21,12 @@ ff02::1	ip6-allnodes
 ff02::2	ip6-allrouters
 EOF
 
+# Build the local web dashboard from source.
+apt-get update >/dev/null
+apt-get install -y --no-install-recommends gcc libc6-dev >/dev/null
+gcc -O2 -s -o /usr/local/sbin/kiosk-web /usr/local/src/kiosk-web.c
+apt-get purge -y --auto-remove gcc libc6-dev >/dev/null
+
 # Script and configuration permissions.
 chmod 0755 /usr/local/bin/kiosk-session \
 	/usr/local/sbin/kiosk-account-setup \
