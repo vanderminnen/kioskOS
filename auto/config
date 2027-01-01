@@ -1,0 +1,22 @@
+#!/bin/sh
+# live-build configuration for the Chrome Kiosk image.
+set -eu
+
+lb config noauto \
+	--mode debian \
+	--distribution trixie \
+	--architecture amd64 \
+	--archive-areas "main contrib non-free non-free-firmware" \
+	--binary-images iso-hybrid \
+	--debian-installer none \
+	--bootloaders "syslinux,grub-efi" \
+	--system live \
+	--initsystem systemd \
+	--apt-recommends false \
+	--checksums sha256 \
+	--image-name chromekiosk \
+	--iso-application "Chrome Kiosk" \
+	--iso-publisher "Chrome Kiosk" \
+	--iso-volume "CHROMEKIOSK" \
+	--bootappend-live "boot=live components quiet persistence locales=en_US.UTF-8 keyboard-layouts=us timezone=UTC live-config.hostname=chrome-kiosk live-config.username=kiosk live-config.user-fullname=Kiosk live-config.noroot " \
+	"$@"
