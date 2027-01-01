@@ -1,0 +1,7 @@
+# Build output and large images (build with ./build.sh)
+/dist/*.iso
+/build/
+
+# Local OS and tool files
+.DS_Store
+.freebuff/
