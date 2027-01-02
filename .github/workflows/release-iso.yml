@@ -1,0 +1,65 @@
+name: Build ISO and publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v1.0.0"
+        required: true
+        default: "v1.0.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /opt/az /usr/share/swift /usr/local/share/powershell /usr/share/chromium /usr/local/share/chromium 2>/dev/null || true
+          df -h /
+
+      - uses: actions/checkout@v4
+
+      - name: Build the ISO on Debian 13
+        run: |
+          sudo docker run --privileged --rm -v "$PWD":/src -w /src debian:trixie \
+            bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y live-build ca-certificates curl sudo && ./build.sh'
+
+      - name: Check the ISO
+        run: |
+          ls -lh dist/
+          cat dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Publish the release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RELEASE_ID=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .id 2>/dev/null || true)
+          if [ -z "$RELEASE_ID" ]; then
+            RELEASE_ID=$(gh api -X POST "repos/$REPO/releases" -f tag_name="$TAG" -f name="kioskOS ${TAG#v}" -f draft=true --jq .id)
+          fi
+          echo "Release ID: $RELEASE_ID"
+          for f in dist/chromekiosk-amd64.iso dist/SHA256SUMS; do
+            NAME=$(basename "$f")
+            EXISTING=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" --jq ".[] | select(.name==\"$NAME\") | .id" || true)
+            if [ -n "$EXISTING" ]; then
+              gh api -X DELETE "repos/$REPO/releases/assets/$EXISTING"
+            fi
+            echo "Uploading $NAME"
+            curl -fsS -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=$NAME" > /dev/null
+          done
+          gh api -X PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -F make_latest=true --jq '{tag: .tag_name, html_url: .html_url}'
